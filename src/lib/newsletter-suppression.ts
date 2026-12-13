@@ -29,25 +29,52 @@ export function tokenSecret(env: NodeJS.ProcessEnv = process.env): string | null
   return s && s.length >= MIN_SECRET_LENGTH ? s : null;
 }
 
-const sign = (secret: string, body: string) => createHmac('sha256', secret).update(`${TOKEN_VERSION}.${body}`).digest();
+// Unsubscribe tokens keep the original signing input; confirmation tokens add a purpose
+// label, so a token minted for one purpose never verifies for the other.
+type Purpose = 'unsubscribe' | 'confirm';
+const sign = (secret: string, body: string, purpose: Purpose = 'unsubscribe') =>
+  createHmac('sha256', secret).update(purpose === 'confirm' ? `${TOKEN_VERSION}.confirm.${body}` : `${TOKEN_VERSION}.${body}`).digest();
+
+/** Confirmation links are short-lived: a signup that is not confirmed within a week lapses. */
+export const CONFIRM_TTL_DAYS = 7;
 
 export function createUnsubscribeToken(
   subscriberId: string | number,
   secret: string,
   { now = Date.now(), ttlDays = DEFAULT_TTL_DAYS }: { now?: number; ttlDays?: number } = {},
 ): string {
+  return createToken(subscriberId, secret, 'unsubscribe', { now, ttlDays });
+}
+
+export function createConfirmToken(
+  subscriberId: string | number,
+  secret: string,
+  { now = Date.now(), ttlDays = CONFIRM_TTL_DAYS }: { now?: number; ttlDays?: number } = {},
+): string {
+  return createToken(subscriberId, secret, 'confirm', { now, ttlDays });
+}
+
+function createToken(subscriberId: string | number, secret: string, purpose: Purpose, { now, ttlDays }: { now: number; ttlDays: number }): string {
   if (!secret || secret.length < MIN_SECRET_LENGTH) throw new Error('UNSUBSCRIBE_TOKEN_SECRET is missing or too short');
   if (!(ttlDays > 0 && ttlDays <= 400)) throw new Error('ttlDays out of range');
   const payload = { s: String(subscriberId), e: Math.floor(now / 1000) + Math.round(ttlDays * 86400), n: b64u(randomBytes(12)) };
   const body = b64u(Buffer.from(JSON.stringify(payload)));
-  return `${TOKEN_VERSION}.${body}.${b64u(sign(secret, body))}`;
+  return `${TOKEN_VERSION}.${body}.${b64u(sign(secret, body, purpose))}`;
 }
 
 export function verifyUnsubscribeToken(token: unknown, secret: string | null, { now = Date.now() }: { now?: number } = {}): VerifyResult {
+  return verifyToken(token, secret, 'unsubscribe', now);
+}
+
+export function verifyConfirmToken(token: unknown, secret: string | null, { now = Date.now() }: { now?: number } = {}): VerifyResult {
+  return verifyToken(token, secret, 'confirm', now);
+}
+
+function verifyToken(token: unknown, secret: string | null, purpose: Purpose, now: number): VerifyResult {
   if (!secret || typeof token !== 'string' || token.length > 512) return { ok: false };
   const parts = token.split('.');
   if (parts.length !== 3 || parts[0] !== TOKEN_VERSION || !/^[A-Za-z0-9_-]+$/.test(parts[1] + parts[2])) return { ok: false };
-  const expected = sign(secret, parts[1]);
+  const expected = sign(secret, parts[1], purpose);
   const given = Buffer.from(parts[2], 'base64url');
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return { ok: false };
   try {
@@ -80,7 +107,16 @@ export const ELIGIBLE_CONSENT_METHODS: readonly ConsentMethod[] = ['form-single-
 export const CONSENT_CAPTURE_HEADER = 'x-consent-capture';
 export const CONSENT_CAPTURE_VALUE = 'newsletter-form-v1';
 
+/**
+ * Double opt-in switch (owner and legal decision; off keeps today's behavior). When true,
+ * marketing eligibility also requires `confirmedAt`, set only by the signed confirmation
+ * link, i.e. verified mailbox ownership. Turn on only once the email automation sends the
+ * confirmation link (subscriber-confirmation-link) to every new signup.
+ */
+export const REQUIRE_CONFIRMED_OPT_IN = false;
+
 type SubLike = {
+  confirmedAt?: string | Date | null;
   unsubscribedAt?: string | Date | null;
   consentAt?: string | Date | null;
   consentNoticeVersion?: string | null;
@@ -103,8 +139,13 @@ export function hasEligibleConsent(sub: SubLike): boolean {
  * eligible consent evidence. "Not unsubscribed" alone is never enough, so legacy and
  * imported records without recorded consent are ineligible.
  */
-export function isEligibleForMarketing(sub: SubLike): boolean {
-  return !!sub && !isSuppressed(sub) && hasEligibleConsent(sub);
+export function isEligibleForMarketing(sub: SubLike, requireConfirmed = REQUIRE_CONFIRMED_OPT_IN): boolean {
+  return !!sub && !isSuppressed(sub) && hasEligibleConsent(sub) && (!requireConfirmed || !!sub.confirmedAt);
+}
+
+/** A signup that can still be confirmed: eligible consent, not suppressed, not yet confirmed. */
+export function awaitsConfirmation(sub: SubLike): boolean {
+  return !!sub && !isSuppressed(sub) && hasEligibleConsent(sub) && !sub.confirmedAt;
 }
 
 /** Payload `where` clause equivalent of isEligibleForMarketing, for any bulk selection. */
@@ -114,10 +155,16 @@ export const ELIGIBLE_WHERE = {
     { consentAt: { exists: true } },
     { consentNoticeVersion: { exists: true } },
     { consentMethod: { in: [...ELIGIBLE_CONSENT_METHODS] } },
+    ...(REQUIRE_CONFIRMED_OPT_IN ? [{ confirmedAt: { exists: true } }] : []),
   ],
 } as const;
 
 /** Public unsubscribe page URL for a token (the site's /unsubscribe page posts it back). */
 export function unsubscribeUrl(token: string, siteBase = process.env.SITE_BASE_URL || 'https://www.healthylifesstyles.com'): string {
   return `${siteBase.replace(/\/$/, '')}/unsubscribe?t=${encodeURIComponent(token)}`;
+}
+
+/** Public confirmation page URL for a token (the site's /confirm page posts it back). */
+export function confirmUrl(token: string, siteBase = process.env.SITE_BASE_URL || 'https://www.healthylifesstyles.com'): string {
+  return `${siteBase.replace(/\/$/, '')}/confirm?t=${encodeURIComponent(token)}`;
 }

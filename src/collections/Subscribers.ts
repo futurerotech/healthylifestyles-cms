@@ -1,7 +1,7 @@
 import type { Access, CollectionBeforeChangeHook, CollectionConfig } from 'payload';
 import { isAdmin } from '../access/roles';
 import { timingSafeEqual } from 'node:crypto';
-import { CONSENT_CAPTURE_HEADER, CONSENT_CAPTURE_VALUE, CURRENT_NOTICE_VERSION } from '../lib/newsletter-suppression';
+import { CONSENT_CAPTURE_HEADER, CONSENT_CAPTURE_VALUE, CURRENT_NOTICE_VERSION, awaitsConfirmation } from '../lib/newsletter-suppression';
 
 /**
  * Server-only `create`: the Astro proxy (and admin tools) must include the
@@ -48,13 +48,19 @@ export const recordConsent: CollectionBeforeChangeHook = ({ data, operation, ori
       consentAt: trusted ? new Date().toISOString() : null,
       consentNoticeVersion: trusted ? CURRENT_NOTICE_VERSION : null,
       consentMethod: trusted ? 'form-single-opt-in' : null,
+      confirmedAt: null,
     };
   }
+  // confirmedAt is set once, only by the signed confirmation link (context flag set by
+  // the subscriber-confirm endpoint), and only for a signup with consent that is not
+  // suppressed. Admin edits and imports can neither set nor clear it.
+  const confirming = req?.context?.newsletterConfirm === true && awaitsConfirmation(originalDoc);
   return {
     ...data,
     consentAt: originalDoc?.consentAt ?? null,
     consentNoticeVersion: originalDoc?.consentNoticeVersion ?? null,
     consentMethod: originalDoc?.consentMethod ?? null,
+    confirmedAt: confirming ? new Date().toISOString() : originalDoc?.confirmedAt ?? null,
     // Suppression is one-way: once set, an update cannot clear or move the opt-out date.
     ...(originalDoc?.unsubscribedAt ? { unsubscribedAt: originalDoc.unsubscribedAt } : {}),
   };
@@ -139,6 +145,14 @@ export const Subscribers: CollectionConfig = {
       name: 'consentMethod',
       type: 'text',
       admin: { readOnly: true, description: 'Set only by the server: "form-single-opt-in" (a form submission, not mailbox-verified). How consent was captured. Empty means unknown consent, and the record is ineligible for marketing email.' },
+    },
+    {
+      name: 'confirmedAt',
+      type: 'date',
+      admin: {
+        readOnly: true,
+        description: 'Set only when the person opened the signed confirmation link (double opt-in, verified mailbox). Empty = not confirmed.',
+      },
     },
     {
       name: 'metadata',
