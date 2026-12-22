@@ -3,8 +3,10 @@ import { getPayload } from 'payload';
 import config from '@payload-config';
 import type { PostgresAdapter } from '@payloadcms/db-postgres';
 import { reserveManualDeployAttempt } from '@/lib/manual-deploy-reservation';
-import { isAllowedAdminMutationOrigin } from '@/lib/allowedOrigins';
+import { CMS_ORIGIN, isAllowedAdminMutationOrigin } from '@/lib/allowedOrigins';
 import { isValidVercelDeployHookUrl } from '@/lib/deploy-readiness';
+import { fetchLiveBuild, getPendingDeployState } from '@/lib/deploy-pending';
+import { SITE_BASE_URL } from '@/lib/site-config';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,7 +18,7 @@ export const dynamic = 'force-dynamic';
  * - Admin-only (Payload session cookie auth).
  * - Debounced: refuses if a deploy was triggered < 5 minutes ago.
  * - Calls VERCEL_DEPLOY_HOOK_URL (server-side only, never exposed to client).
- * - Logs every trigger; pending content is preserved until production is verified and IndexNow accepts it.
+ * - Logs every trigger; the pending count drops only once the resulting build is live.
  */
 export async function POST(req: Request): Promise<NextResponse> {
   // CSRF guard — this endpoint triggers production deploys, so the browser's
@@ -55,8 +57,9 @@ export async function POST(req: Request): Promise<NextResponse> {
 
   let pendingCount: number;
   try {
+    const { count } = await getPendingDeployState(payload, () => fetchLiveBuild(SITE_BASE_URL, CMS_ORIGIN));
     const reservation = await reserveManualDeployAttempt(
-      payload.db as unknown as PostgresAdapter, user.email || null,
+      payload.db as unknown as PostgresAdapter, user.email || null, count,
     );
     if (reservation.status === 'cooldown') {
       return NextResponse.json({ error: 'A deploy was attempted in the last 5 minutes.' }, { status: 429 });
@@ -83,8 +86,8 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
 
   // Do NOT clear pending-deploys here: Vercel accepted a build request, not a successful deployment.
-  // An authenticated post-deployment reconciliation explicitly confirms the content manifest
-  // and public URLs before submitting any IndexNow notification.
+  // GET /api/deploy/pending drops each change once the live build's manifest contains it, and the
+  // queue rows stay for IndexNow, whose reconciliation is the only thing that removes them.
 
   return NextResponse.json({ ok: true, pendingCount, message: 'Vercel build request accepted; production readiness not yet verified.' });
 }

@@ -322,3 +322,29 @@ describe('DeployButton IndexNow preview-and-approve workflow', () => {
   });
 
 });
+
+describe('DeployButton pending counter', () => {
+  const show = async (state: Record<string, unknown>) => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(state)));
+    render(<DeployButton />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Deploy site to Vercel' })).not.toHaveTextContent('unavailable'));
+  };
+
+  it('shows the site as up to date after a successful deploy while IndexNow still waits', async () => {
+    await show({ count: 0, indexNowPending: 42, buildVerified: true });
+    expect(screen.getByText('Site up to date')).toBeInTheDocument();
+    expect(screen.getByText('42 changes awaiting IndexNow.')).toBeInTheDocument();
+  });
+
+  it('counts only changes the live site lacks', async () => {
+    await show({ count: 1, indexNowPending: 3, buildVerified: true });
+    expect(screen.getByText('Deploy site (1 pending)')).toBeInTheDocument();
+    expect(screen.queryByText(/could not be verified/)).not.toBeInTheDocument();
+  });
+
+  it('says so when the live build could not be verified', async () => {
+    await show({ count: 3, indexNowPending: 3, buildVerified: false });
+    expect(screen.getByText('Deploy site (3 pending)')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Live build could not be verified');
+  });
+});

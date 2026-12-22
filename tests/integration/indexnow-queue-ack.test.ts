@@ -4,6 +4,7 @@ import type { PostgresAdapter } from '@payloadcms/db-postgres';
 import { acknowledgeIndexNowQueueRevision } from '../../src/lib/indexnow-queue-ack';
 import { recordPublishedPendingChange } from '../../src/lib/indexnow-pending-queue';
 import { reserveManualDeployAttempt } from '../../src/lib/manual-deploy-reservation';
+import { getPendingDeployState } from '../../src/lib/deploy-pending';
 import { trackPendingChange } from '../../src/hooks/trackPendingChange';
 import { withIndexNowSubmissionLock } from '../../src/lib/indexnow-submission-lock';
 import { reserveIndexNowAttempt, markIndexNowDispatching, cancelReservedIndexNowAttempt, finishIndexNowAttempt, authorizeIndexNowRetry } from '../../src/lib/indexnow-attempts';
@@ -444,5 +445,21 @@ describe('IndexNow exact-revision acknowledgement in real disposable PostgreSQL'
       if (inTransaction) await writer.query('ROLLBACK');
       writer.release();
     }
+  });
+
+  it('clears the deploy counter after a successful build without touching IndexNow rows', async () => {
+    const before = await createPending('2026-12-20T10:00:00.000Z');
+    const during = await createPending('2026-12-20T10:06:00.000Z');
+    const rows = async () => (await payload.count({ collection: 'pending-deploys' })).totalDocs;
+    const total = await rows();
+    const live = (buildStartedAt: string) => async () => ({ version: 1 as const, source: 'cms' as const, buildKind: 'cms' as const,
+      cmsOrigin: 'https://cms.healthylifesstyles.com', buildStartedAt, records: [] }) as never;
+    const at = async (started: string) => (await getPendingDeployState(payload as never, live(started))).count;
+    const [oldBuild, newBuild, laterBuild] = [await at('2026-12-20T09:59:00.000Z'), await at('2026-12-20T10:05:00.000Z'), await at('2026-12-20T10:07:00.000Z')];
+    expect(oldBuild - newBuild).toBe(1); // only the change saved before the build
+    expect(newBuild - laterBuild).toBe(1); // the later one clears with the next build
+    expect((await getPendingDeployState(payload as never, live('2026-12-20T10:07:00.000Z'))).indexNowPending).toBe(total);
+    expect(await rows()).toBe(total);
+    await db.pool.query('DELETE FROM pending_deploys WHERE id = ANY($1::int[])', [[before.id, during.id]]);
   });
 });

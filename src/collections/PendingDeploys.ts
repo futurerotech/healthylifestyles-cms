@@ -7,6 +7,9 @@ import { isAdmin } from '../access/roles';
  * transaction; IndexNow acknowledges only the exact matching queued revision.
  * Even administrators cannot delete queue entries through REST/Local API:
  * reviewed server-side acknowledgement is the only automatic removal path.
+ * The admin's deploy counter is NOT the row count: src/lib/deploy-pending.ts
+ * derives it from the live build, so a successful deploy clears the counter
+ * while the rows stay queued for IndexNow.
  */
 export const PendingDeploys: CollectionConfig = {
   slug: 'pending-deploys',

@@ -24,7 +24,7 @@ export const DeployLog: CollectionConfig = {
   },
   fields: [
     { name: 'triggeredBy', type: 'email', admin: { readOnly: true, description: 'Email of the user who triggered the deploy.' } },
-    { name: 'pendingCount', type: 'number', admin: { readOnly: true, description: 'Number of pending changes cleared by this deploy.' } },
+    { name: 'pendingCount', type: 'number', admin: { readOnly: true, description: 'Number of changes awaiting deploy when this was triggered.' } },
   ],
   timestamps: true,
 };

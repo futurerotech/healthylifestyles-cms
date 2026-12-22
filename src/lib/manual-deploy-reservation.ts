@@ -16,11 +16,13 @@ export type ManualDeployReservation =
  * reservation for five minutes to avoid uncontrolled duplicate submissions.
  *
  * The deploy log records a trigger ATTEMPT, not proof of a Ready deployment.
- * Queued changes are never removed here.
+ * Queued changes are never removed here. `awaitingDeploy` is the number of
+ * changes the live site lacks; without it every queued row is logged.
  */
 export async function reserveManualDeployAttempt(
   db: PostgresAdapter,
   triggeredBy: string | null,
+  awaitingDeploy?: number,
 ): Promise<ManualDeployReservation> {
   return db.drizzle.transaction(async (tx): Promise<ManualDeployReservation> => {
     const query = (statement: ReturnType<typeof sql>) =>
@@ -43,7 +45,7 @@ export async function reserveManualDeployAttempt(
     `);
     if (countRows.rows.length !== 1) throw new Error('Queue count unavailable');
     const pendingCount = verifiedCollectionCount({
-      totalDocs: (countRows.rows[0] as { total_docs?: unknown }).total_docs,
+      totalDocs: awaitingDeploy ?? (countRows.rows[0] as { total_docs?: unknown }).total_docs,
     });
 
     const reserved = await query(sql`
