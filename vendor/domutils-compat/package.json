@@ -1,0 +1,13 @@
+{
+  "name": "domutils",
+  "version": "4.1.2-hls.1",
+  "description": "Official domutils 4.1.2 plus the domutils 3 helpers that cheerio 1 and css-select 5 still call.",
+  "license": "BSD-2-Clause",
+  "type": "module",
+  "exports": "./index.js",
+  "files": ["index.js"],
+  "dependencies": {
+    "domhandler": "^5.0.3",
+    "domutils-official": "npm:domutils@^4.1.2"
+  }
+}

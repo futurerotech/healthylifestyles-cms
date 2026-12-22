@@ -29,3 +29,10 @@ This does not prove production bucket credentials or permissions. Verify a
 separate staging bucket before an approved release. Replace this local patch
 with an official compatible release once upstream ships the removal; then
 regenerate the lockfile and repeat all storage, access and build checks.
+
+## domutils-4.1.2-hls.1.tgz
+
+Built from `vendor/domutils-compat` with `npm pack ./domutils-compat`. It re-exports the official
+`domutils` 4.1.2 (patched for GHSA-42h4-gpjh-8xhf) and adds back the seven helpers version 4 dropped,
+because crawlee 3 pulls in cheerio 1, which needs them. The official package is still a normal
+dependency, so `npm audit` keeps checking it. Delete this when crawlee is removed or upgraded.
