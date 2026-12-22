@@ -184,6 +184,9 @@ const DeployButton: React.FC = () => {
 
   const deploy = async () => {
     if (stagingPreviewOnly) return;
+    // The counter tracks articles and tools only, so settings, pages and menus can still need a build at 0.
+    if (nothingToDo && !window.confirm(
+      'No article or tool changes are pending. Deploy anyway? Use this to publish changes to settings, pages or menus.')) return;
     setIndexPreview(null);
     setIndexPage(1);
     setBusy(true);
@@ -217,7 +220,7 @@ const DeployButton: React.FC = () => {
     <div style={{ padding: '0.5rem 0.75rem 1rem' }}>
       <Button
         onClick={() => void deploy()}
-        disabled={busy || pendingError || pending === null || nothingToDo || stagingPreviewOnly}
+        disabled={busy || pendingError || pending === null || stagingPreviewOnly}
         buttonStyle={nothingToDo ? 'secondary' : 'primary'}
         size="small"
         icon={busy ? undefined : ['plus']}
@@ -228,7 +231,7 @@ const DeployButton: React.FC = () => {
           : pendingError || pending === null
             ? 'Deploy status unavailable'
           : nothingToDo
-            ? 'Site up to date'
+            ? 'Site up to date (deploy anyway)'
             : `Deploy site (${count} pending)`}
       </Button>
       {pendingError && <p role="alert">Pending deploy queue unavailable. Check CMS database before deploying.</p>}

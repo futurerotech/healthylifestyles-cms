@@ -53,7 +53,7 @@ describe('DeployButton IndexNow preview-and-approve workflow', () => {
     render(<DeployButton />);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Pending deploy queue unavailable'));
     expect(screen.getByRole('button', { name: 'Deploy site to Vercel' })).toBeDisabled();
-    expect(screen.queryByText('Site up to date')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Site up to date/)).not.toBeInTheDocument();
   });
 
   it('keeps IndexNow action hidden from non-admins', () => {
@@ -332,7 +332,7 @@ describe('DeployButton pending counter', () => {
 
   it('shows the site as up to date after a successful deploy while IndexNow still waits', async () => {
     await show({ count: 0, indexNowPending: 42, buildVerified: true });
-    expect(screen.getByText('Site up to date')).toBeInTheDocument();
+    expect(screen.getByText('Site up to date (deploy anyway)')).toBeInTheDocument();
     expect(screen.getByText('42 changes awaiting IndexNow.')).toBeInTheDocument();
   });
 
@@ -346,5 +346,39 @@ describe('DeployButton pending counter', () => {
     await show({ count: 3, indexNowPending: 3, buildVerified: false });
     expect(screen.getByText('Deploy site (3 pending)')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Live build could not be verified');
+  });
+
+  const clickDeploy = async (count: number, confirmed: boolean) => {
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (options?.method === 'POST') { posts.push(String(input)); return json({ ok: true, pendingCount: count }); }
+      return json({ count, indexNowPending: 0, buildVerified: true });
+    }));
+    const confirmMock = vi.fn(() => confirmed);
+    vi.stubGlobal('confirm', confirmMock);
+    render(<DeployButton />);
+    const button = screen.getByRole('button', { name: 'Deploy site to Vercel' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    return { posts, confirmMock };
+  };
+
+  it('does not deploy at zero when the confirmation is declined', async () => {
+    const { posts, confirmMock } = await clickDeploy(0, false);
+    expect(confirmMock).toHaveBeenCalledOnce();
+    expect(posts).toEqual([]);
+  });
+
+  it('deploys at zero once confirmed', async () => {
+    const { posts, confirmMock } = await clickDeploy(0, true);
+    await waitFor(() => expect(notices.success).toHaveBeenCalled());
+    expect(confirmMock).toHaveBeenCalledOnce();
+    expect(posts).toEqual(['/api/deploy']);
+  });
+
+  it('deploys pending changes without the extra confirmation', async () => {
+    const { posts, confirmMock } = await clickDeploy(2, true);
+    await waitFor(() => expect(posts).toEqual(['/api/deploy']));
+    expect(confirmMock).not.toHaveBeenCalled();
   });
 });
