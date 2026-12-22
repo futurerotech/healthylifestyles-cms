@@ -1,17 +1,19 @@
 import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
 import config from '@payload-config';
-import { verifiedCollectionCount } from '@/lib/deploy-readiness';
-import { ISOLATED_STAGING_CMS_ORIGIN } from '@/lib/allowedOrigins';
+import { fetchLiveBuild, getPendingDeployState } from '@/lib/deploy-pending';
+import { CMS_ORIGIN, ISOLATED_STAGING_CMS_ORIGIN } from '@/lib/allowedOrigins';
+import { SITE_BASE_URL } from '@/lib/site-config';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * GET /api/deploy/pending — returns the count of pending-deploys.
+ * GET /api/deploy/pending — how many published changes the live site lacks.
  *
- * §7.3: Used by the DeployButton admin component to show how many
- * content changes are queued since the last deploy.
+ * §7.3: Used by the DeployButton admin component. `count` drops once a build
+ * containing the change is live; `indexNowPending` is the separate IndexNow
+ * queue, which only an IndexNow acknowledgement clears.
  */
 export async function GET(req: Request): Promise<NextResponse> {
   const payload = await getPayload({ config });
@@ -34,9 +36,11 @@ export async function GET(req: Request): Promise<NextResponse> {
   }
 
   try {
-    const result = await payload.find({ collection: 'pending-deploys', limit: 0 });
-    return NextResponse.json({ count: verifiedCollectionCount(result),
-      stagingPreviewOnly: Boolean(ISOLATED_STAGING_CMS_ORIGIN) });
+    // Isolated staging never deploys, so it has no build of its own to verify.
+    const state = await getPendingDeployState(payload, async () =>
+      ISOLATED_STAGING_CMS_ORIGIN ? null : fetchLiveBuild(SITE_BASE_URL, CMS_ORIGIN));
+    return NextResponse.json({ ...state, stagingPreviewOnly: Boolean(ISOLATED_STAGING_CMS_ORIGIN) },
+      { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     // Never present an unavailable queue as empty: operators must not mistake
     // a database or migration failure for a fully deployed site.

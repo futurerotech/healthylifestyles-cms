@@ -5,8 +5,8 @@ import { Button, toast, useAuth } from '@payloadcms/ui';
 /**
  * Admin "Deploy" control — rendered via admin.components.afterNavLinks.
  *
- * Shows how many content changes are queued in `pending-deploys` and lets an
- * ADMIN trigger a single manual Vercel build through the secure server endpoint
+ * Shows how many published changes the live site lacks (and, separately, how
+ * many await an IndexNow acknowledgement) and lets an ADMIN trigger a single manual Vercel build through the secure server endpoint
  * (POST /api/deploy). The browser never sees VERCEL_DEPLOY_HOOK_URL — the hook
  * URL stays server-side.
  *
@@ -41,6 +41,8 @@ const DeployButton: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<number | null>(null);
   const [pendingError, setPendingError] = useState(false);
+  const [indexNowPending, setIndexNowPending] = useState<number | null>(null);
+  const [buildVerified, setBuildVerified] = useState(true);
   const [stagingPreviewOnly, setStagingPreviewOnly] = useState(false);
   const [indexPreview, setIndexPreview] = useState<IndexPreview | null>(null);
   const [indexBusy, setIndexBusy] = useState(false);
@@ -51,15 +53,18 @@ const DeployButton: React.FC = () => {
     try {
       const res = await fetch('/api/deploy/pending', { credentials: 'include' });
       if (!res.ok) throw new Error('Pending queue unavailable');
-      const data = (await res.json()) as { count?: unknown; stagingPreviewOnly?: unknown };
+      const data = (await res.json()) as { count?: unknown; indexNowPending?: unknown; buildVerified?: unknown; stagingPreviewOnly?: unknown };
       if (typeof data.count !== 'number' || !Number.isSafeInteger(data.count) || data.count < 0) {
         throw new Error('Invalid pending queue count');
       }
       setPending(data.count);
+      setIndexNowPending(typeof data.indexNowPending === 'number' ? data.indexNowPending : null);
+      setBuildVerified(data.buildVerified !== false);
       setStagingPreviewOnly(data.stagingPreviewOnly === true);
       setPendingError(false);
     } catch {
       setPending(null);
+      setIndexNowPending(null);
       setPendingError(true);
     }
   }, []);
@@ -179,6 +184,9 @@ const DeployButton: React.FC = () => {
 
   const deploy = async () => {
     if (stagingPreviewOnly) return;
+    // The counter tracks articles and tools only, so settings, pages and menus can still need a build at 0.
+    if (nothingToDo && !window.confirm(
+      'No article or tool changes are pending. Deploy anyway? Use this to publish changes to settings, pages or menus.')) return;
     setIndexPreview(null);
     setIndexPage(1);
     setBusy(true);
@@ -191,7 +199,7 @@ const DeployButton: React.FC = () => {
       if (res.ok) {
         const n = data.pendingCount ?? 0;
         toast.success(
-          `Deployment started on Vercel${n ? ` — ${n} change${n === 1 ? '' : 's'} awaiting verification` : ''}.`,
+          `Deployment started on Vercel${n ? ` — ${n} change${n === 1 ? '' : 's'} will clear once the build is live` : ''}.`,
           { id },
         );
       } else {
@@ -212,7 +220,7 @@ const DeployButton: React.FC = () => {
     <div style={{ padding: '0.5rem 0.75rem 1rem' }}>
       <Button
         onClick={() => void deploy()}
-        disabled={busy || pendingError || pending === null || nothingToDo || stagingPreviewOnly}
+        disabled={busy || pendingError || pending === null || stagingPreviewOnly}
         buttonStyle={nothingToDo ? 'secondary' : 'primary'}
         size="small"
         icon={busy ? undefined : ['plus']}
@@ -223,13 +231,17 @@ const DeployButton: React.FC = () => {
           : pendingError || pending === null
             ? 'Deploy status unavailable'
           : nothingToDo
-            ? 'Site up to date'
+            ? 'Site up to date (deploy anyway)'
             : `Deploy site (${count} pending)`}
       </Button>
       {pendingError && <p role="alert">Pending deploy queue unavailable. Check CMS database before deploying.</p>}
+      {!pendingError && !buildVerified && !stagingPreviewOnly && count > 0 &&
+        <p role="status" style={{ fontSize: 12 }}>Live build could not be verified, so already deployed changes may be counted.</p>}
       {stagingPreviewOnly && <p role="status">Isolated staging: Vercel deployment and IndexNow submission are disabled. Preview only.</p>}
       <section aria-label="IndexNow post-deploy verification" style={{ marginTop: 12 }}>
         <p style={{ fontSize: 12 }}>IndexNow: verify production pages after Vercel is ready. Google uses Search Console.</p>
+        {indexNowPending !== null && indexNowPending > 0 &&
+          <p style={{ fontSize: 12 }}>{indexNowPending} change{indexNowPending === 1 ? '' : 's'} awaiting IndexNow.</p>}
         <Button onClick={() => void previewIndexNow()} disabled={busy || indexBusy}
           buttonStyle="secondary" size="small" aria-label="Preview IndexNow URLs">
           {indexBusy ? 'Checking…' : 'Preview IndexNow'}
